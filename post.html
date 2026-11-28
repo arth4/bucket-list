@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bucket List</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    /* No small-caps on the opening line */
+    .post-body > p:first-of-type::first-line {
+      font-variant: normal;
+      letter-spacing: normal;
+    }
+
+    /* Manual vertical spacers: [space] or [space=N] */
+    .post-body .spacer { display: block; }
+
+    /* Final score: a paragraph containing only e.g. "7.5 / 10" */
+    .post-body p.score {
+      clear: both;
+      margin: 2.5rem 0 .5rem;
+      text-indent: 0;
+      text-align: center;
+      font-family: var(--display);
+      font-weight: 700;
+      font-size: 3.4rem;
+      line-height: 1;
+      color: var(--red);
+      text-shadow: 3px 3px 0 var(--ink);
+    }
+    .post-body p.score + p {
+      text-indent: 0;
+      text-align: left;
+      margin-top: 0;
+      font-style: italic;
+    }
+
+    /* Custom image sizes (desktop only; phones always go full width) */
+    @media (min-width: 701px) {
+      /* explicit width */
+      figure[data-w] { width: var(--w); }
+      figure[data-w]:not(.left):not(.right) { margin-left: auto; margin-right: auto; }
+
+      /* height only: figure shrinks to fit the photo, so no empty gap */
+      figure[data-auto] { width: fit-content; }
+      figure[data-auto].left, figure[data-auto].right { max-width: 46%; }
+      figure[data-auto]:not(.left):not(.right) { margin-left: auto; margin-right: auto; max-width: 100%; }
+      /* caption wraps to the photo's width instead of stretching the figure */
+      figure[data-auto] figcaption { width: 0; min-width: 100%; }
+    }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+</head>
+<body>
+<main class="wrap">
+  <p class="back"><a href="index.html">← All reviews</a></p>
+  <article id="article"></article>
+</main>
+
+<script>
+const slug = new URLSearchParams(location.search).get("p");
+const fmt = d => new Date(d + "T00:00:00")
+  .toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+const el = document.getElementById("article");
+
+// "300" -> "300px"; "40%" / "20rem" / "300px" are kept as written
+const size = v => /^\d+(\.\d+)?$/.test(v) ? v + "px" : v;
+
+Promise.all([
+  fetch("posts/index.json").then(r => r.json()),
+  fetch(`posts/${slug}.md`).then(r => {
+    if (!r.ok) throw new Error("Post not found");
+    return r.text();
+  })
+]).then(([posts, md]) => {
+  const meta = posts.find(p => p.slug === slug);
+  document.title = meta.title + " · Bucket List";
+
+  el.innerHTML = `
+    <header class="post-head">
+      <div class="meta">
+        ${meta.place}, <a href="index.html#${encodeURIComponent(meta.country)}">${meta.country}</a>
+        · visited ${fmt(meta.visited)}
+        ${meta.rating != null ? ` · <span class="rating">${meta.rating}/10</span>` : ""}
+      </div>
+      <h1>${meta.title}</h1>
+    </header>
+    <div class="post-body">${marked.parse(md)}</div>`;
+
+  // Spacers and score: paragraphs with special content
+  el.querySelectorAll(".post-body > p").forEach(p => {
+    const text = p.textContent.trim();
+
+    const m = text.match(/^\[space(?:=(\d+))?\]$/i);
+    if (m) {
+      const lines = m[1] ? parseInt(m[1], 10) : 1;
+      const spacer = document.createElement("div");
+      spacer.className = "spacer";
+      spacer.style.height = (lines * 1.6) + "em";
+      p.replaceWith(spacer);
+      return;
+    }
+
+    if (/^\d+(\.\d+)?\s*\/\s*10$/.test(text)) p.classList.add("score");
+  });
+
+  // Turn lone images into <figure>. Flags after the # are comma separated:
+  //   left | right | wide | w=<size> | h=<size>
+  el.querySelectorAll(".post-body p > img:only-child").forEach(img => {
+    const raw = img.getAttribute("src");
+    const hashAt = raw.indexOf("#");
+    const src = hashAt === -1 ? raw : raw.slice(0, hashAt);
+    let flagStr = hashAt === -1 ? "" : raw.slice(hashAt + 1);
+    try { flagStr = decodeURIComponent(flagStr); } catch (e) {}
+    const flags = flagStr.split(",").map(f => f.trim()).filter(Boolean);
+
+    const fig = document.createElement("figure");
+    const clean = img.cloneNode();
+    clean.setAttribute("src", src);
+
+    let w = null, h = null;
+    flags.forEach(f => {
+      if (["left", "right", "wide"].includes(f)) fig.className = f;
+      else if (f.startsWith("w=")) w = size(f.slice(2));
+      else if (f.startsWith("h=")) h = size(f.slice(2));
+    });
+
+    if (w) {
+      fig.dataset.w = "1";
+      fig.style.setProperty("--w", w);
+    }
+    if (h) {
+      clean.style.height = h;
+      clean.style.objectFit = "cover";                  // crop instead of stretching
+      if (w || fig.classList.contains("wide")) {
+        clean.style.width = "100%";                     // fixed box or full band: fill it
+      } else {
+        fig.dataset.auto = "1";                         // height only: shrink-wrap the figure
+      }
+    }
+
+    fig.appendChild(clean);
+
+    if (img.title) {
+      const cap = document.createElement("figcaption");
+      cap.textContent = img.title;
+      fig.appendChild(cap);
+    }
+    img.parentElement.replaceWith(fig);
+  });
+}).catch(() => {
+  el.innerHTML = `<p style="text-align:center">Sorry, that review couldn't be found.</p>`;
+});
+</script>
+</body>
+</html>

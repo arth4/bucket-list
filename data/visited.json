@@ -1,0 +1,13 @@
+[
+  { "country": "France", "lat": 0, "lng": 0 },
+  { "country": "UK", "lat": 0, "lng": 0 },
+  { "country": "Japan", "lat": 0, "lng": 0 },
+  { "country": "South Korea", "lat": 0, "lng": 0 },
+  { "country": "The Netherlands", "lat": 0, "lng": 0 },
+  { "country": "Spain", "lat": 0, "lng": 0 },
+  { "country": "Italy", "lat": 0, "lng": 0 },
+  { "country": "Germany", "lat": 0, "lng": 0 },
+  { "country": "USA", "lat": 0, "lng": 0 },
+  { "country": "Canada", "lat": 0, "lng": 0 },
+  { "country": "Norway", "lat": 59.91, "lng": 10.75 }
+]

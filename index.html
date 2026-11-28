@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bucket List</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
+  <style>
+    /* Featured (latest) review */
+    .featured {
+      position: relative;
+      margin: 3rem 0 0;
+      padding: 2.25rem 1.75rem 1.75rem;
+      background: var(--card);
+      border: 3px solid var(--ink);
+      box-shadow: 8px 8px 0 var(--ink);
+    }
+    .featured .flag {
+      position: absolute;
+      top: -1.05rem; left: 1.25rem;
+      padding: .3rem .8rem;
+      background: var(--red);
+      color: var(--card);
+      border: 3px solid var(--ink);
+      font-family: var(--mono);
+      font-size: .72rem;
+      font-weight: 700;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+      transform: rotate(-2deg);
+    }
+    .featured h2 {
+      margin: .4rem 0 .6rem;
+      font-family: var(--display);
+      font-weight: 400;
+      font-size: clamp(2.4rem, 7vw, 4.2rem);
+      line-height: .95;
+      text-transform: uppercase;
+    }
+    .featured h2 a { color: var(--ink); }
+    .featured h2 a:hover { color: var(--red); text-decoration: none; }
+    .featured p { margin: 0 0 1.25rem; font-size: 1.25rem; }
+    .featured .read {
+      display: inline-block;
+      padding: .5rem 1rem;
+      background: var(--ink);
+      color: var(--card);
+      font-family: var(--mono);
+      font-size: .78rem;
+      font-weight: 700;
+      letter-spacing: .1em;
+      text-transform: uppercase;
+      box-shadow: 4px 4px 0 var(--red);
+      transition: transform .1s, box-shadow .1s;
+    }
+    .featured .read:hover { text-decoration: none; transform: translate(-2px,-2px); box-shadow: 6px 6px 0 var(--red); }
+    .featured:empty { display: none; }
+    .section-label {
+      margin: 3.5rem 0 0;
+      text-align: center;
+      font-family: var(--display);
+      font-size: 2rem;
+      text-transform: uppercase;
+    }
+  </style>
+</head>
+<body>
+<main class="wrap wide-wrap">
+  <header class="masthead">
+    <h1>Bucket List</h1>
+    <p class="tagline">A review of the KFCs I've visited on my travels</p>
+  </header>
+
+  <p id="notice" style="display:none; text-align:center; color:#a8321f"></p>
+
+  <section class="featured" id="featured"></section>
+
+  <section class="stats" id="stats"></section>
+  <div class="progress" id="progress" title=""><span class="p-reviewed"></span><span class="p-visited"></span></div>
+  <div id="map"></div>
+  <p class="legend"><i class="dot red"></i> Reviewed <i class="dot grey"></i> Visited (no review)</p>
+
+  <h2 class="section-label" id="listLabel">All reviews</h2>
+  <nav id="filters" class="filters"></nav>
+  <ol id="posts" class="post-list"></ol>
+</main>
+
+<script>
+const TOTAL_KFC_COUNTRIES = 150;
+
+const notice = document.getElementById("notice");
+const problems = [];
+
+const fmt = d => new Date(d + "T00:00:00")
+  .toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+
+// Loads a JSON file; if it is missing, empty or invalid, returns [] and records why
+function loadJSON(url) {
+  return fetch(url)
+    .then(r => {
+      if (!r.ok) throw new Error("not found (HTTP " + r.status + ")");
+      return r.text();
+    })
+    .then(text => {
+      if (!text.trim()) throw new Error("file is empty");
+      return JSON.parse(text);
+    })
+    .catch(err => {
+      problems.push(url + ": " + err.message);
+      return [];
+    });
+}
+
+// Make longitudes continuous along a ring, so countries crossing the
+// date line (Russia, Fiji) don't draw a line across the whole map
+function unwrapRing(ring) {
+  let offset = 0;
+  return ring.map((pt, i) => {
+    if (i > 0) {
+      const d = ring[i][0] - ring[i - 1][0];
+      if (d > 180) offset -= 360;
+      else if (d < -180) offset += 360;
+    }
+    return [pt[0] + offset, pt[1]];
+  });
+}
+
+function fixGeometry(geom) {
+  if (geom.type === "Polygon") {
+    geom.coordinates = geom.coordinates.map(unwrapRing);
+  } else if (geom.type === "MultiPolygon") {
+    geom.coordinates = geom.coordinates.map(poly => poly.map(unwrapRing));
+  }
+}
+
+Promise.all([
+  loadJSON("posts/index.json"),
+  loadJSON("data/visited.json")
+]).then(([posts, visitedAll]) => {
+  if (problems.length) {
+    notice.style.display = "block";
+    notice.innerHTML = "Couldn't load: " + problems.join("; ");
+  }
+
+  posts.sort((a, b) => b.visited.localeCompare(a.visited));
+
+  // ---------- featured (latest visit) ----------
+  const latest = posts[0];
+  if (latest) {
+    document.getElementById("featured").innerHTML = `
+      <span class="flag">Latest review</span>
+      <div class="meta">${fmt(latest.visited)} · ${latest.place}, ${latest.country}${latest.rating != null ? ` · <span class="rating">${latest.rating}/10</span>` : ""}</div>
+      <h2><a href="post.html?p=${latest.slug}">${latest.title}</a></h2>
+      <p>${latest.summary || ""}</p>
+      <a class="read" href="post.html?p=${latest.slug}">Read the review →</a>`;
+  }
+
+  // ---------- stats ----------
+  const reviewed = new Set(posts.map(p => p.country));
+  const pending = visitedAll.filter(v => !reviewed.has(v.country));
+  const total = TOTAL_KFC_COUNTRIES;
+
+  document.getElementById("stats").innerHTML = `
+    <div><b>${reviewed.size}</b><span>countries reviewed</span></div>
+    <div><b>${pending.length}</b><span>visited (not reviewed)</span></div>
+    <div><b>${total || "—"}</b><span>countries with a KFC</span></div>`;
+
+  const bar = document.getElementById("progress");
+  if (total) {
+    bar.querySelector(".p-reviewed").style.width = (reviewed.size / total * 100) + "%";
+    bar.querySelector(".p-visited").style.width = (pending.length / total * 100) + "%";
+    bar.title = `${reviewed.size + pending.length} of ${total} countries visited`;
+  } else {
+    bar.style.display = "none";
+  }
+
+  // ---------- map (no tiles, no API key: country outlines + pins) ----------
+  const map = L.map("map", {
+    scrollWheelZoom: false,
+    attributionControl: false,
+    minZoom: 1,
+    maxZoom: 8,
+    maxBounds: [[-60, -200], [85, 200]],
+    maxBoundsViscosity: 1
+  }).setView([25, 10], 2);
+
+  fetch("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json")
+    .then(r => r.json())
+    .then(world => {
+      const geo = topojson.feature(world, world.objects.countries);
+
+      // Drop Antarctica (id 010): it wraps the pole and breaks on a flat map
+      geo.features = geo.features.filter(f => String(f.id) !== "010");
+      geo.features.forEach(f => fixGeometry(f.geometry));
+
+      L.geoJSON(geo, {
+        interactive: false,
+        smoothFactor: 0,
+        style: { color: "#14110f", weight: 0.8, fillColor: "#fffaf0", fillOpacity: 1, smoothFactor: 0 }
+      }).addTo(map).bringToBack();
+    })
+    .catch(() => {
+      notice.style.display = "block";
+      notice.innerHTML = "Couldn't load the world outline, showing pins only.";
+    });
+
+  pending.forEach(v => {
+    if (v.lat == null || v.lng == null) return;
+    L.circleMarker([v.lat, v.lng], { radius: 6, color: "#14110f", fillColor: "#bbb", fillOpacity: 1, weight: 2 })
+      .bindTooltip(v.country + " (visited, no review)").addTo(map);
+  });
+
+  posts.forEach(p => {
+    if (p.lat == null || p.lng == null) return;
+    L.circleMarker([p.lat, p.lng], { radius: 9, color: "#14110f", fillColor: "#e4002b", fillOpacity: 1, weight: 2.5 })
+      .bindPopup(`<b>${p.place}, ${p.country}</b><br>${fmt(p.visited)}<br><a href="post.html?p=${p.slug}">Read the review →</a>`)
+      .addTo(map);
+  });
+
+  // ---------- list + country filter ----------
+  const countries = [...reviewed].sort();
+  const filters = document.getElementById("filters");
+  const list = document.getElementById("posts");
+  const label = document.getElementById("listLabel");
+
+  function render() {
+    const active = decodeURIComponent(location.hash.slice(1));
+    filters.innerHTML =
+      `<a href="#" class="${active ? "" : "on"}">All</a>` +
+      countries.map(c => `<a href="#${encodeURIComponent(c)}" class="${c === active ? "on" : ""}">${c}</a>`).join("");
+
+    // With no filter, the latest post is already featured above, so skip it here
+    const shown = active
+      ? posts.filter(p => p.country === active)
+      : posts.slice(1);
+
+    label.textContent = active ? "Reviews: " + active : "More reviews";
+    label.style.display = (posts.length > 1 || active) ? "" : "none";
+
+    list.innerHTML = shown.length
+      ? shown.map(p => `
+        <li>
+          <div class="meta">${fmt(p.visited)} · ${p.place}, ${p.country}${p.rating != null ? ` · <span class="rating">${p.rating}/10</span>` : ""}</div>
+          <h2><a href="post.html?p=${p.slug}">${p.title}</a></h2>
+          <p>${p.summary || ""}</p>
+        </li>`).join("")
+      : (posts.length ? "" : `<li style="text-align:center; color:#7a7468">No reviews yet.</li>`);
+  }
+  window.addEventListener("hashchange", render);
+  render();
+});
+</script>
+</body>
+</html>
