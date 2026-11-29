@@ -28,25 +28,113 @@
       color: var(--red);
       text-shadow: 3px 3px 0 var(--ink);
     }
+    /* The line after the score ("No lemon wipes."): separate, left-aligned */
     .post-body p.score + p {
       text-indent: 0;
       text-align: left;
-      margin-top: 0;
-      font-style: italic;
+      font-style: normal;
+      margin-top: 1.75rem;
+      padding-top: 1rem;
+      border-top: 2px dashed var(--ink);
     }
 
-    /* Custom image sizes (desktop only; phones always go full width) */
+    /* Update box: [update] ... [/update] */
+    .post-body .update {
+      clear: both;
+      position: relative;
+      margin: 3rem 0 0;
+      padding: 1.6rem 1.25rem 1.1rem;
+      background: var(--card);
+      border: 3px solid var(--ink);
+      box-shadow: 6px 6px 0 var(--ink);
+      font-size: 1.05rem;
+      line-height: 1.5;
+      text-align: left;
+      hyphens: manual;
+    }
+    .post-body .update .update-label {
+      position: absolute;
+      top: -1rem;
+      left: 1rem;
+      padding: .2rem .7rem;
+      background: var(--red);
+      color: var(--card);
+      font-family: var(--mono);
+      font-size: .7rem;
+      font-weight: 700;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+      transform: rotate(-2deg);
+    }
+    .post-body .update p { margin: 0 0 .7em; text-indent: 0; }
+    .post-body .update p:last-child { margin-bottom: 0; }
+
+    /* Footnote markers and the notes section */
+    .post-body sup.fnref { line-height: 0; }
+    .post-body sup.fnref a {
+      font-family: var(--mono);
+      font-size: .7em;
+      font-weight: 700;
+      color: var(--red);
+      padding: 0 .1em;
+    }
+    .footnotes {
+      clear: both;
+      margin-top: 3rem;
+      padding-top: 1rem;
+      border-top: 4px solid var(--ink);
+      font-size: .95rem;
+      line-height: 1.45;
+      text-align: left;
+    }
+    .footnotes p { margin: 0 0 .6em; text-indent: 0; }
+    .footnotes .fn-num {
+      font-family: var(--mono);
+      font-weight: 700;
+      color: var(--red);
+      margin-right: .4em;
+    }
+    .footnotes .fn-back { margin-left: .4em; text-decoration: none; }
+    .footnotes p:target { background: var(--paper2); }
+
+    /* Image rows: consecutive image lines in the markdown.
+       Same behaviour on desktop and phone: side by side, equal height,
+       shrinking together when space runs out. */
+    .post-body .row {
+      clear: both;
+      display: flex;
+      flex-wrap: nowrap;
+      justify-content: center;
+      align-items: flex-start;
+      gap: 1.75rem;
+      margin: 2.25rem 0;
+    }
+    .post-body .row figure {
+      float: none;
+      margin: 0 !important;
+      transform: none;
+      min-width: 0;
+      flex: 1 1 0;              /* replaced by the photo's proportions once known */
+    }
+    .post-body .row figure img { width: 100%; height: auto; max-width: 100%; }
+    .post-body .row figure[data-fixed] { flex: 0 1 auto; }
+
+    /* Custom image sizes for single images (desktop only) */
     @media (min-width: 701px) {
-      /* explicit width */
       figure[data-w] { width: var(--w); }
       figure[data-w]:not(.left):not(.right) { margin-left: auto; margin-right: auto; }
 
-      /* height only: figure shrinks to fit the photo, so no empty gap */
       figure[data-auto] { width: fit-content; }
       figure[data-auto].left, figure[data-auto].right { max-width: 46%; }
       figure[data-auto]:not(.left):not(.right) { margin-left: auto; margin-right: auto; max-width: 100%; }
-      /* caption wraps to the photo's width instead of stretching the figure */
       figure[data-auto] figcaption { width: 0; min-width: 100%; }
+    }
+
+    @media (max-width: 700px) {
+      .post-body .row { gap: .7rem; }
+      .post-body .row figure img { border-width: 2px; box-shadow: 4px 4px 0 var(--red); }
+      .post-body .row figcaption { font-size: .58rem; }
+      .post-body .update { padding: 1.5rem 1rem 1rem; font-size: 1rem; }
     }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
@@ -66,15 +154,130 @@ const el = document.getElementById("article");
 // "300" -> "300px"; "40%" / "20rem" / "300px" are kept as written
 const size = v => /^\d+(\.\d+)?$/.test(v) ? v + "px" : v;
 
+// Footnotes: pull "[^1]: text" lines out of the markdown, and turn "[^1]"
+// markers in the text into superscript links.
+function extractFootnotes(md) {
+  const notes = [];
+  md = md.replace(/\r\n?/g, "\n").replace(/^\[\^([^\]\s]+)\]:[ \t]*(.*)$/gm, (_, id, text) => {
+    notes.push({ id, text });
+    return "";
+  });
+  md = md.replace(/\[\^([^\]\s]+)\]/g, (m, id) =>
+    notes.some(n => n.id === id)
+      ? `<sup class="fnref"><a href="#fn-${id}" id="fnref-${id}">${id}</a></sup>`
+      : m);
+  return { md, notes };
+}
+
+// Before parsing:
+//  - [update] / [update=Label] ... [/update] becomes a boxed div
+//  - any run of 2+ consecutive image lines becomes
+//    [row] / image / image / [/row]   (each separated by blank lines)
+function preprocess(md) {
+  const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const lines = md.replace(/\r\n?/g, "\n").split("\n").flatMap(l => {
+    const open = l.match(/^\s*\[update(?:=(.*?))?\]\s*$/i);
+    if (open) return ["", `<div class="update"><div class="update-label">${esc((open[1] || "Update").trim())}</div>`, ""];
+    if (/^\s*\[\/update\]\s*$/i.test(l)) return ["", "</div>", ""];
+    return [l];
+  });
+  const isImg = l => /^\s*!\[[^\]]*\]\([^)]*\)\s*$/.test(l);
+  const out = [];
+  for (let i = 0; i < lines.length; ) {
+    if (isImg(lines[i])) {
+      let j = i;
+      while (j < lines.length && isImg(lines[j])) j++;
+      if (j - i >= 2) {
+        out.push("", "[row]", "");
+        for (let k = i; k < j; k++) out.push(lines[k].trim(), "");
+        out.push("[/row]", "");
+      } else {
+        out.push(lines[i]);
+      }
+      i = j;
+    } else {
+      out.push(lines[i++]);
+    }
+  }
+  return out.join("\n");
+}
+
+// Build a <figure> from an <img>. Flags after the # are comma separated:
+//   left | right | wide | w=<size> | h=<size>
+// inRow = true ignores left/right/wide (the row handles layout)
+function makeFigure(img, inRow) {
+  const raw = img.getAttribute("src");
+  const hashAt = raw.indexOf("#");
+  const src = hashAt === -1 ? raw : raw.slice(0, hashAt);
+  let flagStr = hashAt === -1 ? "" : raw.slice(hashAt + 1);
+  try { flagStr = decodeURIComponent(flagStr); } catch (e) {}
+  const flags = flagStr.split(",").map(f => f.trim()).filter(Boolean);
+
+  const fig = document.createElement("figure");
+  const clean = img.cloneNode();
+  clean.setAttribute("src", src);
+
+  let w = null, h = null;
+  flags.forEach(f => {
+    if (["left", "right", "wide"].includes(f)) { if (!inRow) fig.className = f; }
+    else if (f.startsWith("w=")) w = size(f.slice(2));
+    else if (f.startsWith("h=")) h = size(f.slice(2));
+  });
+
+  if (inRow) {
+    if (w) {
+      // explicit width: keep it, but allow shrinking on narrow screens
+      fig.dataset.fixed = "1";
+      fig.style.width = w;
+      if (h) { clean.style.height = h; clean.style.objectFit = "cover"; }
+    } else {
+      // Proportional sizing: each figure grows in proportion to its photo's
+      // width/height ratio, so all photos in the row end up the same height.
+      // h=<px> caps that height.
+      const hpx = h && h.endsWith("px") ? parseFloat(h) : null;
+      const fix = () => {
+        if (!clean.naturalWidth || !clean.naturalHeight) return;
+        const r = clean.naturalWidth / clean.naturalHeight;
+        fig.style.flex = r + " 1 0";
+        if (hpx) fig.style.maxWidth = (r * hpx + 6) + "px";
+      };
+      fig._fix = fix;
+      clean.addEventListener("load", fix);
+    }
+  } else {
+    if (w) {
+      fig.dataset.w = "1";
+      fig.style.setProperty("--w", w);
+    }
+    if (h) {
+      clean.style.height = h;
+      clean.style.objectFit = "cover";
+      if (w || fig.classList.contains("wide")) clean.style.width = "100%";
+      else fig.dataset.auto = "1";
+    }
+  }
+
+  fig.appendChild(clean);
+
+  if (img.title) {
+    const cap = document.createElement("figcaption");
+    cap.textContent = img.title;
+    fig.appendChild(cap);
+  }
+  return fig;
+}
+
 Promise.all([
   fetch("posts/index.json").then(r => r.json()),
   fetch(`posts/${slug}.md`).then(r => {
     if (!r.ok) throw new Error("Post not found");
     return r.text();
   })
-]).then(([posts, md]) => {
+]).then(([posts, rawMd]) => {
   const meta = posts.find(p => p.slug === slug);
   document.title = meta.title + " · Bucket List";
+
+  const { md, notes } = extractFootnotes(rawMd);
 
   el.innerHTML = `
     <header class="post-head">
@@ -85,10 +288,33 @@ Promise.all([
       </div>
       <h1>${meta.title}</h1>
     </header>
-    <div class="post-body">${marked.parse(md)}</div>`;
+    <div class="post-body">${marked.parse(preprocess(md))}</div>`;
 
-  // Spacers and score: paragraphs with special content
-  el.querySelectorAll(".post-body > p").forEach(p => {
+  const body = el.querySelector(".post-body");
+
+  // Rows: wrap everything between [row] and [/row]
+  [...body.querySelectorAll(":scope > p")].forEach(start => {
+    if (start.textContent.trim() !== "[row]") return;
+    const row = document.createElement("div");
+    row.className = "row";
+    let n = start.nextElementSibling;
+    const toRemove = [start];
+    while (n && n.textContent.trim() !== "[/row]") {
+      const img = n.querySelector("img");
+      if (img) row.appendChild(makeFigure(img, true));
+      toRemove.push(n);
+      n = n.nextElementSibling;
+    }
+    if (n) toRemove.push(n);
+    start.replaceWith(row);
+    toRemove.slice(1).forEach(x => x.remove());
+
+    // Row is now on the page: size photos that were already cached
+    row.querySelectorAll("figure").forEach(f => f._fix && f._fix());
+  });
+
+  // Spacers and score
+  body.querySelectorAll(":scope > p").forEach(p => {
     const text = p.textContent.trim();
 
     const m = text.match(/^\[space(?:=(\d+))?\]$/i);
@@ -104,50 +330,22 @@ Promise.all([
     if (/^\d+(\.\d+)?\s*\/\s*10$/.test(text)) p.classList.add("score");
   });
 
-  // Turn lone images into <figure>. Flags after the # are comma separated:
-  //   left | right | wide | w=<size> | h=<size>
-  el.querySelectorAll(".post-body p > img:only-child").forEach(img => {
-    const raw = img.getAttribute("src");
-    const hashAt = raw.indexOf("#");
-    const src = hashAt === -1 ? raw : raw.slice(0, hashAt);
-    let flagStr = hashAt === -1 ? "" : raw.slice(hashAt + 1);
-    try { flagStr = decodeURIComponent(flagStr); } catch (e) {}
-    const flags = flagStr.split(",").map(f => f.trim()).filter(Boolean);
-
-    const fig = document.createElement("figure");
-    const clean = img.cloneNode();
-    clean.setAttribute("src", src);
-
-    let w = null, h = null;
-    flags.forEach(f => {
-      if (["left", "right", "wide"].includes(f)) fig.className = f;
-      else if (f.startsWith("w=")) w = size(f.slice(2));
-      else if (f.startsWith("h=")) h = size(f.slice(2));
-    });
-
-    if (w) {
-      fig.dataset.w = "1";
-      fig.style.setProperty("--w", w);
-    }
-    if (h) {
-      clean.style.height = h;
-      clean.style.objectFit = "cover";                  // crop instead of stretching
-      if (w || fig.classList.contains("wide")) {
-        clean.style.width = "100%";                     // fixed box or full band: fill it
-      } else {
-        fig.dataset.auto = "1";                         // height only: shrink-wrap the figure
-      }
-    }
-
-    fig.appendChild(clean);
-
-    if (img.title) {
-      const cap = document.createElement("figcaption");
-      cap.textContent = img.title;
-      fig.appendChild(cap);
-    }
-    img.parentElement.replaceWith(fig);
+  // Single images
+  body.querySelectorAll("p > img:only-child").forEach(img => {
+    img.parentElement.replaceWith(makeFigure(img, false));
   });
+
+  // Footnotes section, after everything else
+  if (notes.length) {
+    const sec = document.createElement("div");
+    sec.className = "footnotes";
+    sec.innerHTML = notes.map(n => `
+      <p id="fn-${n.id}">
+        <span class="fn-num">${n.id}</span>${marked.parseInline(n.text)}
+        <a class="fn-back" href="#fnref-${n.id}" title="Back to text">↩</a>
+      </p>`).join("");
+    el.appendChild(sec);
+  }
 }).catch(() => {
   el.innerHTML = `<p style="text-align:center">Sorry, that review couldn't be found.</p>`;
 });
